@@ -1,0 +1,165 @@
+Step 0 — Prerequisites
+
+Make sure you have:
+Kali Linux installed
+Python 3.13+
+Virtual environment set up (~/kali-ai-env)
+Ollama installed with a working LLaMA model (llama3:8b or quantized)
+VOSK offline model downloaded (~/vosk_models/vosk-model-small-en-us-0.15)
+
+Step 1 — Activate your virtual environment
+
+# source ~/kali-ai-env/bin/activate 
+
+All Python installs and packages should happen inside this venv.
+
+Step 2 — Install required packages
+  
+# pip install ollama pyttsx3 sounddevice vosk
+
+ollama → chat model
+pyttsx3 → text-to-speech
+sounddevice → microphone input
+vosk → offline speech recognition
+
+Step 3 — Download VOSK model (if not already done)
+# mkdir -p ~/vosk_models
+# cd ~/vosk_models
+# wget https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+# unzip vosk-model-small-en-us-0.15.zip
+
+
+Make sure the folder path is exactly /home/zero/vosk_models/vosk-model-small-en-us-0.15
+
+Step 4 — Fixed ai_assistant.py script
+
+Open your script:
+
+# nano ~/kali-ai/ai_assistant.py
+
+
+Replace the voice_input() section and top imports with the following fully working offline version:
+
+import tkinter as tk
+from tkinter import scrolledtext
+from ollama import Client
+import pyttsx3
+import threading
+from vosk import Model, KaldiRecognizer
+import sounddevice as sd
+import json
+
+# Initialize Ollama client and TTS engine
+client = Client()
+engine = pyttsx3.init()
+
+# Global variable for Vosk model
+vosk_model = None
+
+def speak(text):
+    threading.Thread(target=lambda: engine.say(text) or engine.runAndWait()).start()
+
+def voice_input():
+    global vosk_model
+
+    if vosk_model is None:
+        chat_window.insert(tk.END, "Loading offline speech model...\n")
+        chat_window.yview(tk.END)
+        vosk_model = Model("/home/zero/vosk_models/vosk-model-small-en-us-0.15")
+
+    chat_window.insert(tk.END, "Listening (Offline)...\n")
+    chat_window.yview(tk.END)
+
+    recognizer = KaldiRecognizer(vosk_model, 16000)
+
+    with sd.RawInputStream(samplerate=16000, blocksize=8000, dtype='int16', channels=1) as stream:
+        while True:
+            data = stream.read(4000)[0]
+            if recognizer.AcceptWaveform(data):
+                result = recognizer.Result()
+                text = json.loads(result)["text"]
+                break
+
+    if text.strip():
+        user_input.delete("1.0", tk.END)
+        user_input.insert(tk.END, text)
+        send_message()
+    else:
+        chat_window.insert(tk.END, "Didn't catch that. Try again.\n")
+        chat_window.yview(tk.END)
+
+def send_message():
+    user_text = user_input.get("1.0", tk.END).strip()
+    if not user_text:
+        return
+    chat_window.insert(tk.END, "You: " + user_text + "\n")
+    user_input.delete("1.0", tk.END)
+
+    response = client.chat(
+        model="llama3",  # or your quantized model name
+        messages=[{"role": "user", "content": user_text}]
+    )
+
+    ai_text = response["message"]["content"]
+    chat_window.insert(tk.END, "AI: " + ai_text + "\n\n")
+    chat_window.yview(tk.END)
+    speak(ai_text)
+
+# GUI
+root = tk.Tk()
+root.title("Kali AI Voice Assistant")
+root.geometry("600x700")
+
+chat_window = scrolledtext.ScrolledText(root, wrap=tk.WORD, font=("Arial", 11))
+chat_window.pack(padx=10, pady=10, fill=tk.BOTH, expand=True)
+
+user_input = tk.Text(root, height=4, font=("Arial", 11))
+user_input.pack(padx=10, pady=5, fill=tk.X)
+
+send_button = tk.Button(root, text="Send", command=send_message, font=("Arial", 12))
+send_button.pack(pady=5)
+
+voice_button = tk.Button(root, text="Speak", command=lambda: threading.Thread(target=voice_input).start(), font=("Arial", 12))
+voice_button.pack(pady=5)
+
+root.mainloop()
+
+
+Save: CTRL + O → ENTER → CTRL + X
+
+Step 5 — Make the script executable
+# chmod +x ~/kali-ai/ai_assistant.py
+
+Step 6 — Create Desktop Launcher
+# mkdir -p ~/.local/share/applications
+# nano ~/.local/share/applications/kali-ai.desktop
+
+
+Paste this (replace zero with your username if different):
+
+[Desktop Entry]
+Type=Application
+Name=Kali AI Voice Assistant
+Comment=Local Gen-AI Assistant with Voice (Ollama)
+Exec=/bin/bash -c "source /home/zero/kali-ai-env/bin/activate && python3 /home/zero/kali-ai/ai_assistant.py"
+Icon=utilities-terminal
+Terminal=false
+Categories=Utility;
+
+
+Save and exit: CTRL+O → ENTER → CTRL+X
+
+Make it executable:
+
+# chmod +x ~/.local/share/applications/kali-ai.desktop
+# update-desktop-database ~/.local/share/applications
+
+Step 7 — Run the Assistant
+
+Go to Applications → Utilities → Kali AI Voice Assistant
+
+Click Speak → offline VOSK listens
+
+Type a message → click Send → Ollama responds
+
+AI speaks with pyttsx3
